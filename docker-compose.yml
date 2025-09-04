@@ -1,0 +1,83 @@
+version: '3.8'
+
+services:
+  # Nginx リバースプロキシサービス
+  nginx:
+    image: nginx:1.21-alpine
+    container_name: canopie_app_proxy
+    # ポートを公開: ホストの8080番をコンテナの8080番にマッピング
+    ports:
+      - "${GUI_PORTNUM:-8080}:8080"
+    # Nginxの設定ファイルをマウント
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    environment:
+      - TZ=Asia/Tokyo
+    # frontendとbffサービスに依存
+    depends_on:
+      - frontend
+      - bff
+    restart: always
+    networks:
+      - app-network
+
+  # フロントエンドサービス
+  frontend:
+    build: ./frontend
+    container_name: canopie_app_frontend
+    # ポートは公開しない（Nginx経由でアクセスするため）
+    expose:
+      - "8501"
+    environment:
+      # BFFへの接続先をBFFサービスのコンテナ名に変更
+      - BFF_URL=http://bff:8000
+    depends_on:
+      - bff
+    networks:
+      - app-network
+    restart: always
+
+  # BFFサービス
+  bff:
+    build: ./bff
+    container_name: canopie_app_bff
+    # ポートは公開しない（Nginx経由でアクセスするため）
+    expose:
+      - "8000"
+    environment:
+      # 環境変数は .env ファイルで管理することを推奨
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - SESSION_SECRET_KEY=${SESSION_SECRET_KEY}
+      - LLM_PROVIDER=${LLM_PROVIDER}
+      # Ollamaコンテナに接続するための設定を追加
+      - OLLAMA_MODEL=${OLLAMA_MODEL}
+      - OLLAMA_BASE_URL=http://ollama:11434/v1
+    volumes:
+      - ./uploads:/app/uploads
+      - ./summaries:/app/summaries
+    depends_on:
+      - ollama
+    networks:
+      - app-network
+    restart: always
+
+  # Ollamaサービスを追加
+  ollama:
+    image: ollama/ollama:latest
+    container_name: canopie_ollama_service
+    # ポートは公開しない（BFFからのみアクセスするため）
+    expose:
+      - "11434"
+    # モデルデータを永続化するためのボリューム
+    volumes:
+      - ollama-data:/root/.ollama
+    restart: always
+    networks:
+      - app-network
+
+networks:
+  app-network:
+    driver: bridge
+
+volumes:
+  ollama-data:
